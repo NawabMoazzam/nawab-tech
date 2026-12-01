@@ -18,8 +18,8 @@
  *      stores that URL on the post, so automated covers use no ImageKit
  *      storage. Set AUTO_BLOG_UPLOAD_COVER=true to copy the photo into
  *      ImageKit instead (older behaviour).
- *   4. Saves the finished post as a draft by default; AUTO_PUBLISH=true keeps
- *      the previous immediate-publishing behavior.
+ *   4. Publishes the finished post automatically by default; set AUTO_PUBLISH=false
+ *      only when intentionally running a draft-only workflow.
  *   5. Pings the site's /api/revalidate endpoint so the new post shows up
  *      immediately instead of waiting for the hourly ISR refresh.
  *
@@ -39,7 +39,7 @@
  *   GEMINI_MODELS - comma-separated custom model chain (prepended to defaults)
  *   NEXT_PUBLIC_BASE_URL / BETTER_AUTH_URL - used to call /api/revalidate
  *   BLOG_REVALIDATE_SECRET - shared secret for /api/revalidate
- *   AUTO_PUBLISH=true - publish immediately; default is draft
+ *   AUTO_PUBLISH=false - save as draft instead of publishing immediately
  *   DRY_RUN=true - do everything except writing to MongoDB (safe test run)
  */
 
@@ -70,7 +70,7 @@ const IMAGEKIT_PRIVATE_KEY = process.env.IMAGEKIT_PRIVATE_KEY;
 const IMAGEKIT_URL_ENDPOINT = process.env.IMAGEKIT_URL_ENDPOINT;
 const BASE_URL =
   process.env.NEXT_PUBLIC_BASE_URL || process.env.BETTER_AUTH_URL || siteConfig.url;
-const AUTO_PUBLISH = process.env.AUTO_PUBLISH === "true";
+const AUTO_PUBLISH = process.env.AUTO_PUBLISH !== "false";
 const REVALIDATE_SECRET = process.env.BLOG_REVALIDATE_SECRET;
 const DRY_RUN = process.env.DRY_RUN === "true";
 /**
@@ -239,7 +239,6 @@ type RawGeneratedPost = {
   seoTitle?: unknown;
   seoDescription?: unknown;
   seoKeywords?: unknown;
-  originalityPrompts?: unknown;
 };
 
 type GeneratedPost = {
@@ -254,7 +253,6 @@ type GeneratedPost = {
   seoTitle: string;
   seoDescription: string;
   seoKeywords: string[];
-  originalityPrompts: string[];
   modelUsed: string;
 };
 
@@ -503,13 +501,6 @@ function validateAndNormalizeGeneratedPost(
     excerpt,
   );
 
-  const originalityPrompts = Array.isArray(raw.originalityPrompts)
-    ? raw.originalityPrompts.filter((item): item is string => typeof item === "string").map((item) => item.trim()).filter(Boolean).slice(0, 3)
-    : [];
-  if (originalityPrompts.length !== 3) {
-    throw new Error("Return exactly three originality prompts for the author.");
-  }
-
   const imageSearchQuery =
     typeof raw.imageSearchQuery === "string" &&
     raw.imageSearchQuery.trim().length >= 3
@@ -528,7 +519,6 @@ function validateAndNormalizeGeneratedPost(
     seoTitle,
     seoDescription,
     seoKeywords,
-    originalityPrompts,
     modelUsed: modelId,
   };
 }
@@ -584,7 +574,6 @@ function buildSeoPrompt(
     - \`/services/automation-integrations\` (AI Automation & API Integrations)
     - \`/services\` (All Services)
     - \`/contact\` (Start a Project / Consultation)
-- **Originality prompts**: Return exactly three specific questions for the human author to answer before publication. At least one should request a real project number, decision, or firsthand observation. These are editorial prompts, not article content.
 - **Cover Image Search Query**:
   - Provide a 2-4 word English stock-photo search phrase for Pexels (e.g., "software team analytics dashboard", "modern office developer laptop").
 - **Formatting constraints (strict)**:
@@ -645,11 +634,6 @@ function buildSeoPrompt(
         type: "string",
         enum: categoryNames,
       },
-      originalityPrompts: {
-        type: "array",
-        items: { type: "string" },
-        description: "Exactly three specific questions the author must answer before publication.",
-      },
       imageSearchQuery: {
         type: "string",
         description:
@@ -668,7 +652,6 @@ function buildSeoPrompt(
       "tags",
       "category",
       "imageSearchQuery",
-      "originalityPrompts",
     ],
   };
 
@@ -1208,8 +1191,6 @@ async function main() {
       url: siteConfig.author.url,
     },
     focusKeyword: generated.focusKeyword,
-    originalityPrompts: generated.originalityPrompts,
-    originalityAnswers: ["", "", ""],
     noindex: false,
     redirectTo: "",
     coverImage,
@@ -1273,6 +1254,7 @@ async function main() {
 }
 
 export {
+  preflightGeminiApiKey,
   DEFAULT_GEMINI_MODEL_CHAIN,
   buildGeminiModelChain,
   classifyGeminiHttpError,
