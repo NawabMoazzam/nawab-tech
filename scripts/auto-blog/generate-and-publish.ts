@@ -112,6 +112,11 @@ function normalizeGeminiModelId(name: string): string {
   return name.replace(/^models\//, "").trim();
 }
 
+/** Keep discovery to modern text models; 2.5 generation is restricted for new projects. */
+function isEligibleGeminiTextModel(id: string): boolean {
+  return /^gemini-(?:[3-9]|\d{2,})(?:\.\d+)?-(?:flash|pro)(?:-lite)?(?:-preview)?(?:-\d{3})?$/.test(id);
+}
+
 /** Discover models that actually support generateContent for this API key. */
 async function preflightGeminiApiKey(): Promise<string[]> {
   if (!GEMINI_API_KEY) throw new Error("GEMINI_API_KEY is missing or empty after sanitising.");
@@ -173,6 +178,10 @@ function buildGeminiModelChain(availableModelIds?: readonly string[]): GeminiMod
   if (process.env.GEMINI_MODELS) custom.push(...process.env.GEMINI_MODELS.split(",").map((v) => v.trim()).filter(Boolean));
   for (const rawId of custom) {
     const id = normalizeGeminiModelId(rawId);
+    if (!isEligibleGeminiTextModel(id)) {
+      console.warn("[auto-blog] Skipping configured model " + id + ": not in the supported modern text-model family.");
+      continue;
+    }
     if (available && !available.has(id)) {
       console.warn("[auto-blog] Skipping configured model " + id + ": not available to this API key.");
       continue;
@@ -182,9 +191,8 @@ function buildGeminiModelChain(availableModelIds?: readonly string[]): GeminiMod
   for (const spec of DEFAULT_GEMINI_MODEL_CHAIN) add(spec.id, spec);
 
   if (available) {
-    const discovered = [...available].filter((id) =>
-      /^gemini-\d+(?:\.\d+)?-(?:flash|pro)(?:-lite)?(?:-preview)?(?:-\d{3})?$/.test(id),
-    ).filter((id) => !seen.has(id)).sort((left, right) => {
+    const discovered = [...available].filter(isEligibleGeminiTextModel)
+      .filter((id) => !seen.has(id)).sort((left, right) => {
       const score = (id: string) => {
         const match = id.match(/^gemini-(\d+)(?:\.(\d+))?/);
         return match ? Number(match[1]) * 100 + Number(match[2] ?? 0) : 0;
