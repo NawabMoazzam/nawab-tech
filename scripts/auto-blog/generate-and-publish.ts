@@ -70,7 +70,7 @@ const IMAGEKIT_PRIVATE_KEY = process.env.IMAGEKIT_PRIVATE_KEY;
 const IMAGEKIT_URL_ENDPOINT = process.env.IMAGEKIT_URL_ENDPOINT;
 const BASE_URL =
   process.env.NEXT_PUBLIC_BASE_URL || process.env.BETTER_AUTH_URL || siteConfig.url;
-const AUTO_PUBLISH = process.env.AUTO_PUBLISH !== "false";
+const AUTO_PUBLISH = process.env.AUTO_PUBLISH === "true";
 const REVALIDATE_SECRET = process.env.BLOG_REVALIDATE_SECRET;
 const DRY_RUN = process.env.DRY_RUN === "true";
 /**
