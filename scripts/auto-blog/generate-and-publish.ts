@@ -416,8 +416,8 @@ function validateAndNormalizeGeneratedPost(
   if (!/##\s+What I would do\b/i.test(content)) {
     throw new Error('Article needs a first-person "What I would do" section.');
   }
-  const hasWorkedExample = /\\b(worked example|example:|for example)\\b/i.test(content);
-  const statesAssumptions = /\\b(assumption|assume|assuming)\\b/i.test(content);
+  const hasWorkedExample = /\b(worked example|example:|for example)\b/i.test(content);
+  const statesAssumptions = /\b(assumption|assume|assuming)\b/i.test(content);
   if (!hasWorkedExample || !statesAssumptions) {
     throw new Error("Include a concrete worked example and explicitly state its assumptions.");
   }
@@ -566,7 +566,7 @@ function buildSeoPrompt(
   - Use short paragraphs (2-4 sentences), bulleted/numbered lists, bold key takeaways, and a comparison table or structured checklist where helpful.
   - Include a first-person ## What I would do section.
   - Include one concrete worked example and explicitly state its assumptions.
-- Include one useful Markdown checklist. Prefer a checklist over a table; do not create a comparison table.
+  - Include one useful Markdown checklist. Prefer a checklist over a table; do not create a comparison table.
   - Include a concise **"Frequently Asked Questions"** section (\`## Frequently Asked Questions\`) near the end with 3 specific Q&As (\`### Question?\`) targeting "People Also Ask" long-tail queries.
 - **Internal Linking (Required)**:
   - Naturally weave exactly 2-3 contextual Markdown links into the body pointing to real pages using relative paths:
@@ -953,7 +953,7 @@ async function generatePostWithGeminiFallbackChain(
           }
           const customDelay = (error as { retryAfterMs?: number })?.retryAfterMs;
           // 503/5xx responses indicate provider capacity pressure; allow recovery time.
-          const isTransientServerFailure = /HTTP 5\\d\\d/.test(errMsg);
+          const isTransientServerFailure = /HTTP 5\d\d/.test(errMsg);
           const backoffMs = customDelay ?? (
             isTransientServerFailure
               ? Math.min(45_000, 15_000 * 2 ** (attempt - 1)) + Math.floor(Math.random() * 2_000)
