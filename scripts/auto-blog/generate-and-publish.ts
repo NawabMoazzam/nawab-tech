@@ -93,30 +93,9 @@ const GEMINI_CHAIN_BUDGET_MS = 8 * 60 * 1000;
 const GEMINI_PREFLIGHT_TIMEOUT_MS = 15_000;
 
 /**
- * Default Gemini fallback chain ordered by capability for long-form B2B SEO
- * content generation, E-E-A-T depth, and structured JSON schema reliability.
- *
- * Why this order:
- *   1. gemini-3.8-flash       - Latest flagship Gemini 3.8 Flash (GA, Free Tier).
- *                               Engineered for long-horizon tasks, high reasoning,
- *                               and strict structured output adherence.
- *   2. gemini-2.5-pro         - Full Pro reasoning model (GA, Free Tier).
- *                               Excels at deep technical/business analysis,
- *                               authority content, and nuanced SEO copywriting.
- *   3. gemini-3.1-pro-preview - Flagship Gemini 3 Pro reasoning model (Preview).
- *                               Top-tier intelligence if billing is active;
- *                               gracefully skipped immediately if free-tier 0-quota.
- *   4. gemini-3.7-flash       - High-capability Gemini 3.7 Flash (GA, Free Tier).
- *                               Strong multi-step execution & structured writing.
- *   5. gemini-3.6-flash       - Balanced Gemini 3.6 Flash (GA, Free Tier).
- *                               Reliable long-form prose & separate quota bucket.
- *   6. gemini-3.5-flash       - Proven Gemini 3.5 Flash (GA, Free Tier).
- *   7. gemini-3-flash-preview - Gemini 3 Flash Preview (Free Tier) with Pro-grade
- *                               intelligence at Flash speed.
- *   8. gemini-2.5-flash       - Hybrid-reasoning 2.5 workhorse (GA, Free Tier).
- *   9. gemini-3.5-flash-lite  - High-throughput 3.5 Flash-Lite (GA, Free Tier).
- *  10. gemini-3.1-flash-lite  - Frontier-efficiency 3.1 Flash-Lite (GA, Free Tier).
- *  11. gemini-2.5-flash-lite  - Final high-RPD-quota safety net (GA, Free Tier).
+ * Preferred fallback order for long-form editorial generation. The live
+ * models.list response filters this list to models that support generateContent
+ * for the configured API key; newly released compatible models are appended.
  */
 const DEFAULT_GEMINI_MODEL_CHAIN: readonly GeminiModelSpec[] = [
   { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash", role: "Preferred high-capability Flash model", temperature: 0.7, maxAttempts: 2, timeoutMs: 90_000 },
