@@ -60,8 +60,6 @@ type DbPostRecord = {
   content?: string;
   status?: "draft" | "published";
   focusKeyword?: string;
-  originalityPrompts?: string[];
-  originalityAnswers?: string[];
   noindex?: boolean;
   redirectTo?: string;
 };
@@ -114,8 +112,6 @@ function mapDbPostToType(value: unknown): BlogPost | null {
     content: dbPost.content,
     status: dbPost.status,
     focusKeyword: dbPost.focusKeyword || "",
-    originalityPrompts: dbPost.originalityPrompts || [],
-    originalityAnswers: dbPost.originalityAnswers || [],
     noindex: dbPost.noindex || false,
     redirectTo: dbPost.redirectTo || "",
     _id: dbPost._id?.toString(),
