@@ -1,6 +1,6 @@
 import * as dotenv from "dotenv";
 import mongoose from "mongoose";
-import { DEFAULT_GEMINI_MODEL_CHAIN } from "../auto-blog/generate-and-publish";
+import { buildGeminiModelChain, preflightGeminiApiKey } from "../auto-blog/generate-and-publish";
 import { publishCarouselToFacebook, publishCommentToFacebook } from "./facebook";
 import { renderCarouselSlideCard } from "../../lib/social/render";
 import type { CarouselSlide, SocialThemeName } from "../../lib/social/types";
@@ -18,7 +18,9 @@ function cleanJson(text: string): string {
 
 async function callGemini(systemInstruction: string, userPrompt: string, responseSchema: Record<string, unknown>): Promise<Record<string, unknown>> {
   if (!GEMINI_API_KEY) throw new Error("GEMINI_API_KEY is required.");
-  const models = DEFAULT_GEMINI_MODEL_CHAIN.map((m) => m.id);
+  const availableModels = await preflightGeminiApiKey();
+  const models = buildGeminiModelChain(availableModels).map((m) => m.id);
+  if (!models.length) throw new Error("No Gemini text-generation models are available for Facebook content.");
   let lastError: unknown;
   for (const model of models) {
     try {
@@ -69,8 +71,7 @@ async function imageResponseToPng(res: Response): Promise<Buffer> {
 async function main() {
   if (!MONGODB_URI) throw new Error("MONGODB_URI is required.");
   if (!process.env.META_PAGE_ID || !process.env.META_PAGE_ACCESS_TOKEN) {
-    console.log("[facebook-blog] Skipping: META_PAGE_ID / META_PAGE_ACCESS_TOKEN are not configured.");
-    return;
+    throw new Error("Facebook sharing is enabled in the daily workflow, but META_PAGE_ID / META_PAGE_ACCESS_TOKEN are not configured.");
   }
 
   await mongoose.connect(MONGODB_URI);
@@ -218,5 +219,5 @@ Return JSON with: topic, hook, caption (80-150 words, first line is hook, ends w
 
 main().catch((error) => {
   console.error("[facebook-blog] Facebook sharing failed (blog remains published):", error);
-  process.exitCode = 0;
+  process.exitCode = 1;
 });
