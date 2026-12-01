@@ -967,19 +967,14 @@ async function generatePostWithGeminiFallbackChain(
         const hasMoreAttempts = !isNonRetryable && attempt < model.maxAttempts;
 
         if (hasMoreAttempts) {
-          const isHttpFailure = /HTTP d{3}/.test(errMsg);
+          const isHttpFailure = /HTTP \d{3}/.test(errMsg);
           if (!isHttpFailure && !/timed out|abort/i.test(errMsg)) {
             attemptPayload = {
               ...promptPayload,
               userPrompt: promptPayload.userPrompt +
-                "
-
-### REQUIRED CORRECTION FOR THIS RETRY
-" +
-                "The previous response was rejected by the validator:
-" + errMsg +
-                "
-Regenerate the COMPLETE article JSON from scratch. Fix every listed issue. " +
+                "\n\n### REQUIRED CORRECTION FOR THIS RETRY\n" +
+                "The previous response was rejected by the validator:\n" + errMsg +
+                "\nRegenerate the COMPLETE article JSON from scratch. Fix every listed issue. " +
                 "Keep the article between 1250 and 1450 words and do not weaken or omit editorial requirements.",
             };
             console.warn("[auto-blog] Retrying " + model.id + " with validator feedback.");
