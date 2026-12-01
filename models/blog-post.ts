@@ -67,8 +67,6 @@ const blogPostSchema = new Schema(
       default: false,
     },
     focusKeyword: { type: String, trim: true, lowercase: true, default: "" },
-    originalityPrompts: { type: [String], default: [] },
-    originalityAnswers: { type: [String], default: [] },
     noindex: { type: Boolean, default: false },
     redirectTo: { type: String, trim: true, default: "" },
     readingTime: {
