@@ -563,7 +563,7 @@ function buildSeoPrompt(
 - **Content Depth & Formatting (target 1250-1450 words; hard minimum 1100)**:
   - Open with a sharp hook addressing the reader's exact business pain point and previewing the actionable outcome within the first 100 words.
   - Provide concrete numbers, realistic implementation ranges, architectural comparisons, checklists, or step-by-step frameworks—never generic AI fluff.
-  - Use short paragraphs (2-4 sentences), bulleted/numbered lists, bold key takeaways, and a comparison table or structured checklist where helpful.
+  - Use short paragraphs (2-4 sentences), bulleted/numbered lists, bold key takeaways, and a structured checklist where helpful. Avoid comparison tables.
   - Include a first-person ## What I would do section.
   - Include one concrete worked example and explicitly state its assumptions.
   - Include one useful Markdown checklist. Prefer a checklist over a table; do not create a comparison table.
