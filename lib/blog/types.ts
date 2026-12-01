@@ -42,8 +42,6 @@ export type BlogPost = {
   content?: string;
   status?: "draft" | "published";
   focusKeyword?: string;
-  originalityPrompts?: string[];
-  originalityAnswers?: string[];
   noindex?: boolean;
   redirectTo?: string;
 
