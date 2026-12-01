@@ -89,7 +89,7 @@ type GeminiModelSpec = {
   timeoutMs: number;
 };
 
-const GEMINI_CHAIN_BUDGET_MS = 8 * 60 * 1000;
+const GEMINI_CHAIN_BUDGET_MS = 12 * 60 * 1000;
 const GEMINI_PREFLIGHT_TIMEOUT_MS = 15_000;
 
 /**
@@ -416,8 +416,10 @@ function validateAndNormalizeGeneratedPost(
   if (!/##\s+What I would do\b/i.test(content)) {
     throw new Error('Article needs a first-person "What I would do" section.');
   }
-  if (!/(worked example|example:|for example)[\s\S]{0,700}(assumption|assume|assuming)/i.test(content)) {
-    throw new Error("Include a concrete worked example with stated assumptions.");
+  const hasWorkedExample = /\\b(worked example|example:|for example)\\b/i.test(content);
+  const statesAssumptions = /\\b(assumption|assume|assuming)\\b/i.test(content);
+  if (!hasWorkedExample || !statesAssumptions) {
+    throw new Error("Include a concrete worked example and explicitly state its assumptions.");
   }
   if (!/^\|.+\|$/m.test(content) && !/^[-*] \[ \] /m.test(content) && !/^[-*] \[[xX ]\] /m.test(content)) {
     throw new Error("Include at least one checklist or a Markdown table.");
@@ -564,7 +566,7 @@ function buildSeoPrompt(
   - Use short paragraphs (2-4 sentences), bulleted/numbered lists, bold key takeaways, and a comparison table or structured checklist where helpful.
   - Include a first-person ## What I would do section.
   - Include one concrete worked example and explicitly state its assumptions.
-  - Include one useful checklist or a table with no more than 3 columns.
+- Include one useful Markdown checklist. Prefer a checklist over a table; do not create a comparison table.
   - Include a concise **"Frequently Asked Questions"** section (\`## Frequently Asked Questions\`) near the end with 3 specific Q&As (\`### Question?\`) targeting "People Also Ask" long-tail queries.
 - **Internal Linking (Required)**:
   - Naturally weave exactly 2-3 contextual Markdown links into the body pointing to real pages using relative paths:
@@ -950,8 +952,13 @@ async function generatePostWithGeminiFallbackChain(
             console.warn("[auto-blog] Retrying " + model.id + " with validator feedback.");
           }
           const customDelay = (error as { retryAfterMs?: number })?.retryAfterMs;
-          const backoffMs =
-            customDelay ?? Math.min(10_000, 2_500 * attempt + Math.floor(Math.random() * 1_000));
+          // 503/5xx responses indicate provider capacity pressure; allow recovery time.
+          const isTransientServerFailure = /HTTP 5\\d\\d/.test(errMsg);
+          const backoffMs = customDelay ?? (
+            isTransientServerFailure
+              ? Math.min(45_000, 15_000 * 2 ** (attempt - 1)) + Math.floor(Math.random() * 2_000)
+              : Math.min(10_000, 2_500 * attempt + Math.floor(Math.random() * 1_000))
+          );
           const budgetLeftMs = deadline - Date.now();
 
           if (budgetLeftMs <= 0) {
