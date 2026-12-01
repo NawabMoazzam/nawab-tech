@@ -119,143 +119,101 @@ const GEMINI_PREFLIGHT_TIMEOUT_MS = 15_000;
  *  11. gemini-2.5-flash-lite  - Final high-RPD-quota safety net (GA, Free Tier).
  */
 const DEFAULT_GEMINI_MODEL_CHAIN: readonly GeminiModelSpec[] = [
-  {
-    id: "gemini-3.8-flash",
-    label: "Gemini 3.8 Flash",
-    role: "Primary flagship Flash (deep thinking, long-form SEO & structured JSON)",
-    temperature: 0.8,
-    maxAttempts: 2,
-    timeoutMs: 90_000,
-  },
-  {
-    id: "gemini-2.5-pro",
-    label: "Gemini 2.5 Pro",
-    role: "Pro-tier deep reasoning & authoritative B2B technical writing",
-    temperature: 0.8,
-    maxAttempts: 2,
-    timeoutMs: 100_000,
-  },
-  {
-    id: "gemini-3.1-pro-preview",
-    label: "Gemini 3.1 Pro Preview",
-    role: "Gemini 3 Pro flagship reasoning (used when project tier permits)",
-    temperature: 0.8,
-    maxAttempts: 1,
-    timeoutMs: 100_000,
-  },
-  {
-    id: "gemini-3.7-flash",
-    label: "Gemini 3.7 Flash",
-    role: "High-capability 3.7 Flash for structured editorial & SEO execution",
-    temperature: 0.8,
-    maxAttempts: 2,
-    timeoutMs: 85_000,
-  },
-  {
-    id: "gemini-3.6-flash",
-    label: "Gemini 3.6 Flash",
-    role: "Balanced 3.6 Flash for general long-form content & schema fidelity",
-    temperature: 0.8,
-    maxAttempts: 2,
-    timeoutMs: 80_000,
-  },
-  {
-    id: "gemini-3.5-flash",
-    label: "Gemini 3.5 Flash",
-    role: "Stable 3.5 Flash workhorse with independent per-model quota",
-    temperature: 0.8,
-    maxAttempts: 2,
-    timeoutMs: 80_000,
-  },
-  {
-    id: "gemini-3-flash-preview",
-    label: "Gemini 3 Flash Preview",
-    role: "Gemini 3 Flash preview with high reasoning-to-latency ratio",
-    temperature: 0.8,
-    maxAttempts: 2,
-    timeoutMs: 80_000,
-  },
-  {
-    id: "gemini-2.5-flash",
-    label: "Gemini 2.5 Flash",
-    role: "Proven 2.5 hybrid-reasoning workhorse for reliable JSON generation",
-    temperature: 0.8,
-    maxAttempts: 2,
-    timeoutMs: 75_000,
-  },
-  {
-    id: "gemini-3.5-flash-lite",
-    label: "Gemini 3.5 Flash-Lite",
-    role: "High-throughput 3.5 Lite fallback with generous rate limits",
-    temperature: 0.75,
-    maxAttempts: 2,
-    timeoutMs: 65_000,
-  },
-  {
-    id: "gemini-3.1-flash-lite",
-    label: "Gemini 3.1 Flash-Lite",
-    role: "Cost-efficient 3.1 Lite fallback rivaling larger models",
-    temperature: 0.75,
-    maxAttempts: 2,
-    timeoutMs: 65_000,
-  },
-  {
-    id: "gemini-2.5-flash-lite",
-    label: "Gemini 2.5 Flash-Lite",
-    role: "Final high-availability safety net with maximum free-tier RPD quota",
-    temperature: 0.7,
-    maxAttempts: 2,
-    timeoutMs: 60_000,
-  },
+  { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash", role: "Preferred high-capability Flash model", temperature: 0.7, maxAttempts: 2, timeoutMs: 90_000 },
+  { id: "gemini-3.1-pro-preview", label: "Gemini 3.1 Pro Preview", role: "Higher-reasoning Pro fallback when available", temperature: 0.7, maxAttempts: 1, timeoutMs: 100_000 },
+  { id: "gemini-3.7-flash", label: "Gemini 3.7 Flash", role: "High-capability Flash fallback", temperature: 0.7, maxAttempts: 2, timeoutMs: 85_000 },
+  { id: "gemini-3.6-flash", label: "Gemini 3.6 Flash", role: "Balanced Flash fallback", temperature: 0.7, maxAttempts: 2, timeoutMs: 80_000 },
+  { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash", role: "Stable Flash fallback", temperature: 0.7, maxAttempts: 2, timeoutMs: 80_000 },
+  { id: "gemini-3-flash-preview", label: "Gemini 3 Flash Preview", role: "Preview Flash fallback", temperature: 0.7, maxAttempts: 2, timeoutMs: 80_000 },
+  { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite", role: "Efficient high-throughput fallback", temperature: 0.65, maxAttempts: 2, timeoutMs: 65_000 },
+  { id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash-Lite", role: "Efficient fallback", temperature: 0.65, maxAttempts: 2, timeoutMs: 65_000 },
 ] as const;
 
-/**
- * Builds the effective Gemini model fallback chain, honoring optional
- * GEMINI_MODELS (comma-separated) and GEMINI_MODEL environment overrides
- * while keeping the default capability-ordered chain as fallbacks.
- */
-function buildGeminiModelChain(): GeminiModelSpec[] {
-  const byId = new Map<string, GeminiModelSpec>(
-    DEFAULT_GEMINI_MODEL_CHAIN.map((spec) => [spec.id, spec]),
-  );
+function normalizeGeminiModelId(name: string): string {
+  return name.replace(/^models\//, "").trim();
+}
 
-  const customIds: string[] = [];
-  if (process.env.GEMINI_MODELS) {
-    for (const raw of process.env.GEMINI_MODELS.split(",")) {
-      const id = raw.trim();
-      if (id) customIds.push(id);
+/** Discover models that actually support generateContent for this API key. */
+async function preflightGeminiApiKey(): Promise<string[]> {
+  if (!GEMINI_API_KEY) throw new Error("GEMINI_API_KEY is missing or empty after sanitising.");
+
+  const available = new Set<string>();
+  let pageToken: string | undefined;
+  do {
+    const url = new URL("https://generativelanguage.googleapis.com/v1beta/models");
+    url.searchParams.set("pageSize", "1000");
+    if (pageToken) url.searchParams.set("pageToken", pageToken);
+    const res = await fetch(url.toString(), {
+      method: "GET",
+      headers: { "x-goog-api-key": GEMINI_API_KEY },
+      signal: AbortSignal.timeout(GEMINI_PREFLIGHT_TIMEOUT_MS),
+    });
+    const body = await res.text();
+    if (!res.ok) {
+      throw new Error("Gemini models.list failed (HTTP " + res.status + "): " + body.slice(0, 500));
     }
-  }
-  if (process.env.GEMINI_MODEL) {
-    const primary = process.env.GEMINI_MODEL.trim();
-    if (primary) customIds.unshift(primary);
-  }
+    let response: {
+      models?: Array<{ name?: string; supportedGenerationMethods?: string[]; supported_actions?: string[] }>;
+      nextPageToken?: string;
+    };
+    try { response = JSON.parse(body) as typeof response; }
+    catch { throw new Error("Gemini models.list returned invalid JSON."); }
 
-  const seen = new Set<string>();
+    for (const model of response.models ?? []) {
+      const methods = [...(model.supportedGenerationMethods ?? []), ...(model.supported_actions ?? [])];
+      if (model.name && methods.includes("generateContent")) {
+        available.add(normalizeGeminiModelId(model.name));
+      }
+    }
+    pageToken = response.nextPageToken || undefined;
+  } while (pageToken);
+
+  const ids = [...available];
+  if (!ids.length) throw new Error("The API key is valid, but no generateContent-capable Gemini models were listed.");
+  console.log("[auto-blog] Gemini preflight passed: " + ids.length + " generateContent model(s) available.");
+  return ids;
+}
+
+/** Prefer known high-quality models, then append newly released compatible models. */
+function buildGeminiModelChain(availableModelIds?: readonly string[]): GeminiModelSpec[] {
+  const defaults = new Map(DEFAULT_GEMINI_MODEL_CHAIN.map((item) => [item.id, item]));
+  const available = availableModelIds ? new Set(availableModelIds.map(normalizeGeminiModelId)) : undefined;
   const chain: GeminiModelSpec[] = [];
-
-  for (const id of customIds) {
-    if (seen.has(id)) continue;
+  const seen = new Set<string>();
+  const add = (id: string, spec?: GeminiModelSpec) => {
+    if (seen.has(id) || (available && !available.has(id))) return;
     seen.add(id);
-    const existing = byId.get(id);
-    chain.push(
-      existing ?? {
-        id,
-        label: id,
-        role: "Custom environment-configured Gemini model",
-        temperature: 0.8,
-        maxAttempts: 2,
-        timeoutMs: 85_000,
-      },
-    );
-  }
+    chain.push(spec ?? {
+      id, label: id, role: "Discovered Gemini text-generation model",
+      temperature: 0.65, maxAttempts: 2, timeoutMs: 75_000,
+    });
+  };
 
-  for (const spec of DEFAULT_GEMINI_MODEL_CHAIN) {
-    if (seen.has(spec.id)) continue;
-    seen.add(spec.id);
-    chain.push(spec);
+  const custom: string[] = [];
+  if (process.env.GEMINI_MODEL?.trim()) custom.push(process.env.GEMINI_MODEL.trim());
+  if (process.env.GEMINI_MODELS) custom.push(...process.env.GEMINI_MODELS.split(",").map((v) => v.trim()).filter(Boolean));
+  for (const rawId of custom) {
+    const id = normalizeGeminiModelId(rawId);
+    if (available && !available.has(id)) {
+      console.warn("[auto-blog] Skipping configured model " + id + ": not available to this API key.");
+      continue;
+    }
+    add(id, defaults.get(id));
   }
+  for (const spec of DEFAULT_GEMINI_MODEL_CHAIN) add(spec.id, spec);
 
+  if (available) {
+    const discovered = [...available].filter((id) =>
+      /^gemini-\d+(?:\.\d+)?-(?:flash|pro)(?:-lite)?(?:-preview)?(?:-\d{3})?$/.test(id),
+    ).filter((id) => !seen.has(id)).sort((left, right) => {
+      const score = (id: string) => {
+        const match = id.match(/^gemini-(\d+)(?:\.(\d+))?/);
+        return match ? Number(match[1]) * 100 + Number(match[2] ?? 0) : 0;
+      };
+      return score(right) - score(left) || left.localeCompare(right);
+    });
+    for (const id of discovered) add(id);
+  }
   return chain;
 }
 
@@ -278,48 +236,6 @@ function requireEnv() {
   }
 }
 
-async function preflightGeminiApiKey(): Promise<void> {
-  if (!GEMINI_API_KEY) {
-    throw new Error("GEMINI_API_KEY is missing or empty after sanitising.");
-  }
-
-  const res = await fetch(
-    "https://generativelanguage.googleapis.com/v1beta/models",
-    {
-      method: "GET",
-      headers: { "x-goog-api-key": GEMINI_API_KEY },
-      signal: AbortSignal.timeout(GEMINI_PREFLIGHT_TIMEOUT_MS),
-    },
-  );
-  const responseText = await res.text();
-
-  if (!res.ok) {
-    throw new Error(
-      `Gemini models.list preflight failed (HTTP ${res.status}): ${responseText.slice(0, 500)}. Check that GEMINI_API_KEY is a valid Google AI Studio key with Gemini API access.`,
-    );
-  }
-
-  let response: unknown;
-  try {
-    response = JSON.parse(responseText) as unknown;
-  } catch {
-    throw new Error("Gemini models.list preflight returned invalid JSON.");
-  }
-
-  const models =
-    response !== null && typeof response === "object" && "models" in response
-      ? (response as { models?: unknown }).models
-      : undefined;
-  if (!Array.isArray(models) || models.length === 0) {
-    throw new Error(
-      "Gemini models.list preflight succeeded but returned no models. Check the key's project and Gemini API access.",
-    );
-  }
-
-  console.log(
-    `[auto-blog] Gemini API-key preflight passed (models.list returned ${models.length} models).`,
-  );
-}
 
 // Category definitions and allowed editorial categories come from the shared niche config.
 const CATEGORIES = contentStrategy.allowedCategories;
@@ -383,6 +299,25 @@ async function fetchWithRetry(
     }
   }
   throw lastError;
+}
+
+/**
+ * Remove LaTeX delimiters while preserving normal currency ranges such as
+ * "$5,000-$20,000", which are not mathematical markup.
+ */
+function normalizePlainTextMath(markdown: string): string {
+  let content = markdown
+    .replace(/\\\[/g, "")
+    .replace(/\\\]/g, "")
+    .replace(/\\\(/g, "")
+    .replace(/\\\)/g, "")
+    .replace(/\$\$([\s\S]*?)\$\$/g, "$1");
+  content = content.replace(/(?<!\\)\$(?!\s)([^$\n]+?)(?<!\s)\$(?!\d)/g, (match, inner: string) => {
+    const value = inner.trim();
+    const currency = /^\d[\d,.]*(?:\s*(?:-|–|—|to)\s*\$?\d[\d,.]*)?(?:\s*(?:USD|PKR|EUR|GBP))?$/i.test(value);
+    return currency ? match : value;
+  });
+  return content;
 }
 
 function countWords(text: string): number {
@@ -479,12 +414,7 @@ function validateAndNormalizeGeneratedPost(
   const excerpt = rawExcerpt.slice(0, 280);
 
   const rawContent = typeof raw.content === "string" ? raw.content : "";
-  let content = stripLeadingH1(rawContent);
-  // Strip $...$ LaTeX/math wrappers (LLM artifact). Preserve simple currency amounts.
-  content = content.replace(
-    /\$(?!\s)((?:\\.|[^$\n\\])+?)(?<!\s)\$/g,
-    (match, inner: string) => (/^\d[\d,.]*$/.test(inner) ? match : inner),
-  );
+  let content = normalizePlainTextMath(stripLeadingH1(rawContent));
 
   const wordCount = countWords(content);
   if (wordCount < 1100) {
@@ -495,11 +425,8 @@ function validateAndNormalizeGeneratedPost(
     `${title} ${content}`.toLowerCase().includes(phrase.toLowerCase()),
   );
   if (banned) throw new Error(`Banned filler phrase found: "${banned}".`);
-  if (
-    /\$[^\n$]+\$/.test(content) ||
-    /\\(?:\(|\[|begin\{|frac\b|sqrt\b|sum\b|int\b)/.test(content)
-  ) {
-    throw new Error("LaTeX and math markup are not allowed; use plain text.");
+  if (/\\(?:begin\{|frac\b|sqrt\b|sum\b|int\b|left\b|right\b)/.test(content)) {
+    throw new Error("LaTeX commands are not allowed; use plain text.");
   }
   if (!/##\s+What I would do\b/i.test(content)) {
     throw new Error('Article needs a first-person "What I would do" section.');
@@ -654,7 +581,7 @@ function buildSeoPrompt(
 - **Heading Hierarchy**:
   - Do NOT start \`content\` with a \`# Title\` H1 heading (the page template already renders the H1).
   - Structure the body with clear, keyword-informed \`## \` (H2) section headings and \`### \` (H3) subheadings.
-- **Content Depth & Formatting (1100-1500 words)**:
+- **Content Depth & Formatting (target 1250-1450 words; hard minimum 1100)**:
   - Open with a sharp hook addressing the reader's exact business pain point and previewing the actionable outcome within the first 100 words.
   - Provide concrete numbers, realistic implementation ranges, architectural comparisons, checklists, or step-by-step frameworks—never generic AI fluff.
   - Use short paragraphs (2-4 sentences), bulleted/numbered lists, bold key takeaways, and a comparison table or structured checklist where helpful.
@@ -720,7 +647,7 @@ function buildSeoPrompt(
       content: {
         type: "string",
         description:
-          "Full article body in Markdown (850-1250 words). Use ## and ### headings, lists, internal links to /services/* and /contact, and a brief FAQ section. Do not include a leading # H1.",
+          "Full article body in Markdown (target 1250-1450 words; never below 1100). Use ## and ### headings, lists, internal links to /services/* and /contact, and a brief FAQ section. Do not include a leading # H1.",
       },
       tags: {
         type: "array",
@@ -978,8 +905,10 @@ async function generatePostWithGeminiFallbackChain(
   recentTitles: string[],
   topic: { query: string; intent: string; originalAngle: string; proofElement: string },
   existingFocusKeywords: string[] = [],
+  availableModelIds?: readonly string[],
 ): Promise<GeneratedPost> {
-  const chain = buildGeminiModelChain();
+  const chain = buildGeminiModelChain(availableModelIds);
+  if (!chain.length) throw new Error("No generateContent-capable Gemini models are available to this API key.");
   const promptPayload = buildSeoPrompt(recentTitles, topic);
   const failures: Array<{ model: string; error: string }> = [];
   const deadline = Date.now() + GEMINI_CHAIN_BUDGET_MS;
@@ -1001,6 +930,7 @@ async function generatePostWithGeminiFallbackChain(
   ) {
     const model = chain[modelIndex];
 
+    let attemptPayload = promptPayload;
     for (let attempt = 1; attempt <= model.maxAttempts; attempt++) {
       const remainingMs = deadline - Date.now();
       if (remainingMs <= 0) {
@@ -1016,7 +946,7 @@ async function generatePostWithGeminiFallbackChain(
 
         const result = await callGeminiModelOnce(
           model,
-          promptPayload,
+          attemptPayload,
           recentTitles,
           Math.min(model.timeoutMs, remainingMs),
           existingFocusKeywords,
@@ -1037,6 +967,23 @@ async function generatePostWithGeminiFallbackChain(
         const hasMoreAttempts = !isNonRetryable && attempt < model.maxAttempts;
 
         if (hasMoreAttempts) {
+          const isHttpFailure = /HTTP d{3}/.test(errMsg);
+          if (!isHttpFailure && !/timed out|abort/i.test(errMsg)) {
+            attemptPayload = {
+              ...promptPayload,
+              userPrompt: promptPayload.userPrompt +
+                "
+
+### REQUIRED CORRECTION FOR THIS RETRY
+" +
+                "The previous response was rejected by the validator:
+" + errMsg +
+                "
+Regenerate the COMPLETE article JSON from scratch. Fix every listed issue. " +
+                "Keep the article between 1250 and 1450 words and do not weaken or omit editorial requirements.",
+            };
+            console.warn("[auto-blog] Retrying " + model.id + " with validator feedback.");
+          }
           const customDelay = (error as { retryAfterMs?: number })?.retryAfterMs;
           const backoffMs =
             customDelay ?? Math.min(10_000, 2_500 * attempt + Math.floor(Math.random() * 1_000));
@@ -1184,7 +1131,7 @@ async function main() {
   requireEnv();
 
   console.log(`[auto-blog] Starting run${DRY_RUN ? " (DRY_RUN)" : ""}...`);
-  await preflightGeminiApiKey();
+  const availableGeminiModels = await preflightGeminiApiKey();
 
   await mongoose.connect(MONGODB_URI as string);
   const db = mongoose.connection.getClient().db();
@@ -1215,6 +1162,7 @@ async function main() {
     recentTitles,
     generationTopic,
     existingFocusKeywords,
+    availableGeminiModels,
   );
   console.log(
     `[auto-blog] Generated "${generated.title}" [${generated.category}] via ${generated.modelUsed} (focus keyword: "${generated.focusKeyword}", ${countWords(generated.content)} words)`,
