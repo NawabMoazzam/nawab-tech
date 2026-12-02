@@ -1039,7 +1039,7 @@ async function generatePostWithGeminiFallbackChain(
             attemptPayload = {
               ...promptPayload,
               userPrompt: buildValidationRetryPrompt(promptPayload.userPrompt, errMsg),
-            };;
+            };
             console.warn("[auto-blog] Retrying " + model.id + " with validator feedback.");
           }
           const customDelay = (error as { retryAfterMs?: number })?.retryAfterMs;
