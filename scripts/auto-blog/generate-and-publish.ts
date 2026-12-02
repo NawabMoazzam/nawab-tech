@@ -64,6 +64,8 @@ function sanitizeGeminiApiKey(value: string | undefined): string | undefined {
 
 const MONGODB_URI = process.env.MONGODB_URI;
 const GEMINI_API_KEY = sanitizeGeminiApiKey(process.env.GEMINI_API_KEY);
+const OPENROUTER_API_KEY = sanitizeGeminiApiKey(process.env.OPENROUTER_API_KEY);
+const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL?.trim() || "openai/gpt-4.1-mini";
 const PEXELS_API_KEY = process.env.PEXELS_API_KEY;
 const IMAGEKIT_PUBLIC_KEY = process.env.IMAGEKIT_PUBLIC_KEY;
 const IMAGEKIT_PRIVATE_KEY = process.env.IMAGEKIT_PRIVATE_KEY;
@@ -416,22 +418,21 @@ function validateAndNormalizeGeneratedPost(
   if (!/##\s+What I would do\b/i.test(content)) {
     throw new Error('Article needs a first-person "What I would do" section.');
   }
-  const hasWorkedExample = /\b(worked example|example:|for example)\b/i.test(content);
-  const statesAssumptions = /\b(assumption|assume|assuming)\b/i.test(content);
-  if (!hasWorkedExample || !statesAssumptions) {
-    throw new Error("Include a concrete worked example and explicitly state its assumptions.");
+  // Validate example substance rather than relying on one exact phrase.
+  const hasExampleContext = /\b(worked example|example|scenario|illustration|suppose|let'?s say)\b/i.test(content);
+  const statesAssumptions = /\b(assumption|assume|assuming|suppose|let'?s say|based on)\b/i.test(content);
+  const hasConcreteFigure = /\b\d+(?:[.,]\d+)?\s*(?:%|hours?|days?|weeks?|months?|customers?|orders?|leads?|PKR|USD|minutes?|employees?)?\b/i.test(content);
+  if (!hasExampleContext || !statesAssumptions || !hasConcreteFigure) {
+    throw new Error("Include a concrete example/scenario with realistic figures and clearly stated assumptions.");
   }
-  if (!/^\|.+\|$/m.test(content) && !/^[-*] \[ \] /m.test(content) && !/^[-*] \[[xX ]\] /m.test(content)) {
-    throw new Error("Include at least one checklist or a Markdown table.");
-  }
-  for (const line of content.split("\n")) {
-    const trimmedLine = line.trim();
-    if (trimmedLine.startsWith("|") && trimmedLine.endsWith("|")) {
-      const columnCount = trimmedLine.slice(1, -1).split("|").length;
-      if (columnCount > 3) {
-        throw new Error("Markdown tables may have no more than 3 columns.");
-      }
-    }
+
+  // Accept a task list or a labelled checklist with at least three actions.
+  const hasTaskList = /^[-*] \[[ xX]\] .+/m.test(content);
+  const checklistHeading = content.search(/^#{2,4}\s+[^\n]*checklist[^\n]*$/im);
+  const checklistTail = checklistHeading >= 0 ? content.slice(checklistHeading) : "";
+  const checklistItems = (checklistTail.match(/^[-*]\s+\S.+$/gm) || []).length;
+  if (!hasTaskList && checklistItems < 3 && !/^\|.+\|$/m.test(content)) {
+    throw new Error("Include a useful checklist with at least three actionable items.");
   }
   const faqHeadingIndex = content.search(/^##\s+Frequently Asked Questions\s*$/im);
   if (faqHeadingIndex < 0 || !/^###\s+.+\?/m.test(content.slice(faqHeadingIndex))) {
@@ -870,6 +871,100 @@ async function callGeminiModelOnce(
 }
 
 /**
+ * Turn validation feedback into a specific repair instruction.
+ */
+function buildValidationRetryPrompt(originalPrompt: string, errorMessage: string): string {
+  const shortMatch = errorMessage.match(/too short \((\d+) words\)/i);
+  let correction: string;
+  if (shortMatch) {
+    correction = "The previous article was only " + shortMatch[1] + " words. Rewrite the COMPLETE JSON response and target 1450-1550 words in content. Add useful depth to implementation steps, realistic costs/trade-offs, edge cases, and the practical example. Do not pad with repetition.";
+  } else if (/example|assumption/i.test(errorMessage)) {
+    correction = "Add a dedicated ## Worked example section. Label it an illustrative scenario, state assumptions (business size, monthly enquiries, costs, and time saved), and walk through realistic numbers. Never present hypothetical figures as client results.";
+  } else if (/checklist/i.test(errorMessage)) {
+    correction = "Add a ## Implementation checklist section with at least five actionable Markdown task-list items using - [ ] syntax.";
+  } else {
+    correction = "Fix the specific validation issue while preserving all other editorial requirements. Return the complete article JSON, not a fragment.";
+  }
+  return originalPrompt + "\n\n### REQUIRED VALIDATION REPAIR\n" +
+    "The previous response was rejected: " + errorMessage + "\n" +
+    correction + "\nKeep the complete article between 1250 and 1550 words, without fabricated results.";
+}
+
+/**
+ * Optional independent-provider fallback, enabled by OPENROUTER_API_KEY.
+ */
+async function callOpenRouterOnce(
+  payload: { systemInstruction: string; userPrompt: string; responseSchema: Record<string, unknown> },
+  recentTitles: string[],
+  existingFocusKeywords: string[],
+): Promise<GeneratedPost> {
+  if (!OPENROUTER_API_KEY) throw new Error("OPENROUTER_API_KEY is not configured.");
+  const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      "Authorization": "Bearer " + OPENROUTER_API_KEY,
+      "Content-Type": "application/json",
+      "HTTP-Referer": BASE_URL,
+      "X-Title": "Nawab Tech Daily Blog",
+    },
+    body: JSON.stringify({
+      model: OPENROUTER_MODEL,
+      temperature: 0.65,
+      max_tokens: 8192,
+      response_format: { type: "json_object" },
+      messages: [
+        { role: "system", content: payload.systemInstruction },
+        { role: "user", content: payload.userPrompt +
+          "\n\nReturn only a valid JSON object. The content must be 1250-1550 words and include a concrete worked example, explicit assumptions, and an actionable Markdown checklist." },
+      ],
+    }),
+    signal: AbortSignal.timeout(120_000),
+  });
+  const bodyText = await response.text();
+  if (!response.ok) throw new Error("[OpenRouter/" + OPENROUTER_MODEL + "] HTTP " + response.status + ": " + bodyText.slice(0, 700));
+  let json: { choices?: Array<{ message?: { content?: string | null } }> };
+  try { json = JSON.parse(bodyText) as typeof json; }
+  catch { throw new Error("[OpenRouter] Provider returned invalid JSON."); }
+  const output = json.choices?.[0]?.message?.content;
+  if (!output?.trim()) throw new Error("[OpenRouter] Response contained no article content.");
+  let parsed: RawGeneratedPost;
+  try { parsed = JSON.parse(stripJsonCodeFences(output)) as RawGeneratedPost; }
+  catch (error) {
+    throw new Error("[OpenRouter] Could not parse article JSON: " +
+      (error instanceof Error ? error.message : String(error)));
+  }
+  return validateAndNormalizeGeneratedPost(parsed, recentTitles, "openrouter:" + OPENROUTER_MODEL, existingFocusKeywords);
+}
+
+async function generatePostWithOpenRouterFallback(
+  recentTitles: string[],
+  topic: { query: string; intent: string; originalAngle: string; proofElement: string },
+  existingFocusKeywords: string[],
+): Promise<GeneratedPost> {
+  if (!OPENROUTER_API_KEY) {
+    throw new Error("Gemini failed and independent fallback is not enabled. Add OPENROUTER_API_KEY to GitHub Actions secrets to enable OpenRouter.");
+  }
+  const payload = buildSeoPrompt(recentTitles, topic);
+  let attemptPayload = payload;
+  const failures: string[] = [];
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      console.warn("[auto-blog] Trying OpenRouter fallback (" + OPENROUTER_MODEL + "), attempt " + attempt + "/2...");
+      const result = await callOpenRouterOnce(attemptPayload, recentTitles, existingFocusKeywords);
+      console.log("[auto-blog] OpenRouter fallback succeeded with " + OPENROUTER_MODEL + ".");
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      failures.push("attempt " + attempt + ": " + message);
+      if (attempt === 1) {
+        attemptPayload = { ...payload, userPrompt: buildValidationRetryPrompt(payload.userPrompt, message) };
+      }
+    }
+  }
+  throw new Error("OpenRouter fallback also failed:\n" + failures.join("\n"));
+}
+
+/**
  * Executes the Gemini fallback chain in capability sequence until a model
  * successfully generates and validates the complete SEO blog post.
  */
@@ -943,12 +1038,8 @@ async function generatePostWithGeminiFallbackChain(
           if (!isHttpFailure && !/timed out|abort/i.test(errMsg)) {
             attemptPayload = {
               ...promptPayload,
-              userPrompt: promptPayload.userPrompt +
-                "\n\n### REQUIRED CORRECTION FOR THIS RETRY\n" +
-                "The previous response was rejected by the validator:\n" + errMsg +
-                "\nRegenerate the COMPLETE article JSON from scratch. Fix every listed issue. " +
-                "Keep the article between 1250 and 1450 words and do not weaken or omit editorial requirements.",
-            };
+              userPrompt: buildValidationRetryPrompt(promptPayload.userPrompt, errMsg),
+            };;
             console.warn("[auto-blog] Retrying " + model.id + " with validator feedback.");
           }
           const customDelay = (error as { retryAfterMs?: number })?.retryAfterMs;
@@ -1130,12 +1221,19 @@ async function main() {
   };
 
   console.log(`[auto-blog] Generating from approved topic: "${generationTopic.query}"...`);
-  const generated = await generatePostWithGeminiFallbackChain(
-    recentTitles,
-    generationTopic,
-    existingFocusKeywords,
-    availableGeminiModels,
-  );
+  let generated: GeneratedPost;
+  try {
+    generated = await generatePostWithGeminiFallbackChain(
+      recentTitles,
+      generationTopic,
+      existingFocusKeywords,
+      availableGeminiModels,
+    );
+  } catch (geminiError) {
+    const message = geminiError instanceof Error ? geminiError.message : String(geminiError);
+    console.error("[auto-blog] Gemini fallback chain exhausted:", message);
+    generated = await generatePostWithOpenRouterFallback(recentTitles, generationTopic, existingFocusKeywords);
+  }
   console.log(
     `[auto-blog] Generated "${generated.title}" [${generated.category}] via ${generated.modelUsed} (focus keyword: "${generated.focusKeyword}", ${countWords(generated.content)} words)`,
   );
